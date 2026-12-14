@@ -1,0 +1,48 @@
+name: Build FINAL APK
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Join the 4 app files and check them
+        run: |
+          test "$(ls app-part*.txt | wc -l)" = "4" || { echo "ERROR: need exactly 4 files app-part1..4.txt"; exit 1; }
+          mkdir www
+          cat app-part1.txt app-part2.txt app-part3.txt app-part4.txt > www/index.html
+          grep -q "Bus Jam" www/index.html || { echo "ERROR: wrong app file"; exit 1; }
+          grep -q "Water Sort" www/index.html || { echo "ERROR: wrong app file"; exit 1; }
+          grep -q 'id="appicon"' www/index.html || { echo "ERROR: icon missing"; exit 1; }
+          test "$(wc -c < www/index.html)" -gt 350000 || { echo "ERROR: app file too small"; exit 1; }
+          echo "App file OK"
+      - name: Create Android project
+        run: |
+          python3 - <<'PY'
+          import re,base64
+          t=open('www/index.html').read()
+          open('icon.png','wb').write(base64.b64decode(re.search(r'id="appicon">([^<]+)<',t).group(1)))
+          PY
+          npm init -y
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+          npx cap init "Royal Puzzle" com.royalpuzzle.game --web-dir www
+          npx cap add android
+          sed -i 's/<activity/<activity android:screenOrientation="portrait"/' android/app/src/main/AndroidManifest.xml
+          rm -rf android/app/src/main/res/mipmap-anydpi-v26
+          find android/app/src/main/res -name 'ic_launcher*.png' -exec cp icon.png {} \;
+      - name: Build
+        run: cd android && chmod +x gradlew && ./gradlew assembleDebug
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk RoyalPuzzle.apk
+          gh release create final-${{ github.run_number }} RoyalPuzzle.apk --title "Royal Puzzle FINAL ${{ github.run_number }}" --notes "5 games"
